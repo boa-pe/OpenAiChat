@@ -5,7 +5,8 @@ using System.Text.Json.Serialization;
 namespace OpenAiChat;
 
 /// <summary>
-/// Persistent application settings stored in %AppData%\OpenAiChat\settings.json
+/// Persistent application settings stored in ~/.openaichat/settings.json
+/// (%USERPROFILE%\.openaichat\settings.json)
 /// </summary>
 public class AppSettings
 {
@@ -15,32 +16,12 @@ public class AppSettings
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "AgentFiles");
 
     /// <summary>
-    /// What happens when the model accesses files (list_directory / read_file / write_file).
+    /// Tools the pre-tool-permissions File/Web access policies auto-approved
+    /// (read from an older settings.json). Only used to seed
+    /// tool-permissions.json the first time; never saved here.
     /// </summary>
-    [JsonConverter(typeof(JsonStringEnumConverter))]
-    public FileAccessPolicy FileAccess { get; set; } = FileAccessPolicy.Ask;
-
-    /// <summary>
-    /// What happens when the model asks to fetch the content of a web page (fetch_web_page).
-    /// </summary>
-    [JsonConverter(typeof(JsonStringEnumConverter))]
-    public WebAccessPolicy WebAccess { get; set; } = WebAccessPolicy.Ask;
-
-    /// <summary>True when the user checked "Always allow" in a confirmation dialog.</summary>
     [JsonIgnore]
-    public bool AutoApproveFileCreation
-    {
-        get => FileAccess == FileAccessPolicy.AllowRW;
-        set { if (value) FileAccess = FileAccessPolicy.AllowRW; }
-    }
-
-    /// <summary>True when the user checked "Always allow" in a confirmation dialog.</summary>
-    [JsonIgnore]
-    public bool AutoApproveWebFetch
-    {
-        get => WebAccess == WebAccessPolicy.Allow;
-        set { if (value) WebAccess = WebAccessPolicy.Allow; }
-    }
+    public List<string> LegacyAlwaysAllowedTools { get; private set; } = new();
 
     /// <summary>UI theme: System (default), Light, or Dark. Follows Windows color mode.</summary>
     /// <remarks>
@@ -51,7 +32,7 @@ public class AppSettings
     public Theme.ThemeMode Theme { get; set; } = global::OpenAiChat.Theme.ThemeMode.System;
 
     private static string SettingsPath =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "OpenAiChat", "settings.json");
+        AppPaths.SettingsFile;
 
     private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = true };
 
@@ -65,8 +46,11 @@ public class AppSettings
                 var root = JsonNode.Parse(json) as JsonObject;
                 if (root == null) return new AppSettings();
 
+                var legacy = ReadLegacyToolPolicies(root);
                 Migrate(root);
-                return root.Deserialize<AppSettings>() ?? new AppSettings();
+                var settings = root.Deserialize<AppSettings>() ?? new AppSettings();
+                settings.LegacyAlwaysAllowedTools = legacy;
+                return settings;
             }
         }
         catch { /* corrupted settings -> defaults */ }
@@ -74,30 +58,45 @@ public class AppSettings
     }
 
     /// <summary>
+    /// Map the old FileAccess / WebAccess policies (and the even older
+    /// AutoApprove* booleans) to the tools they let run without asking.
+    /// </summary>
+    private static List<string> ReadLegacyToolPolicies(JsonObject root)
+    {
+        static string? Str(JsonObject o, string key) =>
+            o[key] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+        static bool Bool(JsonObject o, string key) =>
+            o[key] is JsonValue v && v.TryGetValue<bool>(out var b) && b;
+
+        var tools = new List<string>();
+        var file = Str(root, "FileAccess");
+        if (file == null && Bool(root, "AutoApproveFileCreation")) file = "AllowRW";
+
+        if (string.Equals(file, "AllowRO", StringComparison.OrdinalIgnoreCase))
+            tools.AddRange(new[] { "list_directory", "read_file" });
+        else if (string.Equals(file, "AllowRW", StringComparison.OrdinalIgnoreCase)
+                 || string.Equals(file, "Allow", StringComparison.OrdinalIgnoreCase))
+            tools.AddRange(new[] { "list_directory", "read_file", "write_file" });
+
+        if (string.Equals(Str(root, "WebAccess"), "Allow", StringComparison.OrdinalIgnoreCase)
+            || Bool(root, "AutoApproveWebFetch"))
+            tools.Add("fetch_web_page");
+        return tools;
+    }
+
+    /// <summary>
     /// Bring an older / hand-edited settings file up to date, in place:
-    ///  * the old boolean AutoApproveFileCreation (no FileAccess) -> AllowRW;
-    ///  * the old "Allow" file policy (full auto-approve) -> AllowRW;
+    ///  * the old tool policies are removed (they now live in tool-permissions.json);
     ///  * unknown enum values are dropped (that setting falls back to its
     ///    default) instead of failing the whole load and resetting everything.
     /// </summary>
     private static void Migrate(JsonObject root)
     {
-        var fileAccess = root["FileAccess"] is JsonValue fa && fa.TryGetValue<string>(out var f) ? f : null;
-        if (fileAccess == null
-            && root["AutoApproveFileCreation"] is JsonValue legacy
-            && legacy.TryGetValue<bool>(out var auto) && auto)
-        {
-            root["FileAccess"] = nameof(FileAccessPolicy.AllowRW);
-        }
-        else if (string.Equals(fileAccess, "Allow", StringComparison.OrdinalIgnoreCase))
-        {
-            root["FileAccess"] = nameof(FileAccessPolicy.AllowRW);
-        }
+        root.Remove("FileAccess");
+        root.Remove("WebAccess");
         root.Remove("AutoApproveFileCreation");
         root.Remove("AutoApproveWebFetch");
 
-        DropIfInvalid<FileAccessPolicy>(root, "FileAccess");
-        DropIfInvalid<WebAccessPolicy>(root, "WebAccess");
         DropIfInvalid<global::OpenAiChat.Theme.ThemeMode>(root, "Theme");
     }
 
@@ -125,35 +124,4 @@ public class AppSettings
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
     }
-}
-
-/// <summary>What the model is allowed to do with files in the working folder.</summary>
-[JsonConverter(typeof(JsonStringEnumConverter))]
-public enum FileAccessPolicy
-{
-    /// <summary>Every file operation (read and write) shows a confirmation dialog first.</summary>
-    Ask,
-
-    /// <summary>Reads (list_directory, read_file) run without asking; writes still require confirmation.</summary>
-    AllowRO,
-
-    /// <summary>All file operations, including writes, run without asking.</summary>
-    AllowRW,
-
-    /// <summary>File access is refused; the model gets an "access denied" tool result.</summary>
-    Deny
-}
-
-/// <summary>What the model is allowed to do with web pages (fetch_web_page tool).</summary>
-[JsonConverter(typeof(JsonStringEnumConverter))]
-public enum WebAccessPolicy
-{
-    /// <summary>The model may fetch web pages without asking.</summary>
-    Allow,
-
-    /// <summary>Every fetch shows a confirmation dialog with the URL first.</summary>
-    Ask,
-
-    /// <summary>Web fetching is refused; the model gets an "access denied" tool result.</summary>
-    Deny
 }
