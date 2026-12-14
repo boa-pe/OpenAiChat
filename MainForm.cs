@@ -1769,7 +1769,7 @@ public class MainForm : Form
             {
                 using (var req = new HttpRequestMessage(HttpMethod.Get, current))
                 {
-                    req.Headers.UserAgent.ParseAdd("OpenAiChat/1.0 (+desktop chat app)");
+                    req.Headers.UserAgent.ParseAdd($"OpenAiChat/{AppInfo.Version} (+desktop chat app)");
                     resp = await _webHttp.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, fetchCts.Token);
                 }
 
@@ -2310,6 +2310,7 @@ public class SettingsDialog : Form
     private readonly ToolList _deny;
     private readonly Label _lblToolsHint;
     private readonly Label _lblTheme;
+    private readonly Label _lblVersion;
     private readonly ComboBox _themeBox;
     private readonly RoundedButton _okBtn;
     private readonly RoundedButton _cancelBtn;
@@ -2415,6 +2416,14 @@ public class SettingsDialog : Form
         _themeBox.Items.AddRange(new object[] { "System", "Light", "Dark" });
         _themeBox.SelectedIndex = (int)_settings.Theme;
 
+        _lblVersion = new Label
+        {
+            Text = $"{AppInfo.Name} {AppInfo.Version}",
+            AutoSize = true,
+            ForeColor = Theme.TextMuted,
+            Font = new Font(Font.FontFamily, 8F)
+        };
+
         _okBtn = new RoundedButton
         {
             Text = "OK",
@@ -2447,16 +2456,16 @@ public class SettingsDialog : Form
             _lblDir, _workDirBox, _browseBtn, _lblSource,
             _allow.Caption, _allow.Box, _allow.Add, _allow.Remove,
             _deny.Caption, _deny.Box, _deny.Add, _deny.Remove,
-            _lblToolsHint, _lblTheme, _themeBox, _okBtn, _cancelBtn
+            _lblToolsHint, _lblTheme, _themeBox, _lblVersion, _okBtn, _cancelBtn
         });
         AcceptButton = _okBtn;
         CancelButton = _cancelBtn;
 
-        ClientSize = new Size(560, 440);
+        ClientSize = new Size(560, 476);
         ResumeLayout(false);
         // the hint label must fit, and each list must keep a few rows
         MinimumSize = SizeFromClientSize(new Size(
-            Math.Max(460, _lblToolsHint.PreferredWidth + 2 * Margin_), 380));
+            Math.Max(460, _lblToolsHint.PreferredWidth + 2 * Margin_), 416));
         LayoutControls();
     }
 
@@ -2489,11 +2498,14 @@ public class SettingsDialog : Form
         _cancelBtn.Location = new Point(w - m - _cancelBtn.Width, buttonsY);
         _okBtn.Location = new Point(_cancelBtn.Left - 8 - _okBtn.Width, buttonsY);
 
-        int themeY = buttonsY + (_okBtn.Height - _themeBox.Height) / 2;
+        // version in the bottom-left corner, level with OK / Cancel
+        _lblVersion.Location = new Point(m, buttonsY + (_okBtn.Height - _lblVersion.Height) / 2);
+
+        int themeY = buttonsY - 12 - _themeBox.Height;
         _lblTheme.Location = new Point(m, themeY + 3);
         _themeBox.Location = new Point(_lblTheme.Right + 6, themeY);
 
-        int hintY = buttonsY - 14 - _lblToolsHint.Height;
+        int hintY = themeY - 12 - _lblToolsHint.Height;
         _lblToolsHint.Location = new Point(m, hintY);
 
         // middle: two equal columns, lists fill the remaining height
