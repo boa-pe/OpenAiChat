@@ -619,6 +619,38 @@ public class OpenAiClient : IDisposable
                     ["required"] = new JsonArray("url")
                 }
             }
+        },
+        new JsonObject
+        {
+            ["type"] = "function",
+            ["function"] = new JsonObject
+            {
+                ["name"] = "run_command",
+                ["description"] = "Run a command line on the user's Windows machine with cmd.exe (not PowerShell) and return its exit code and combined stdout/stderr. Use for builds, tests, git, scripts and other command-line tools. The command runs in the working folder unless working_directory is given. It runs without a console window and with no input (stdin is closed), so never run interactive commands. The user is asked to confirm the command first and may refuse it.",
+                ["parameters"] = new JsonObject
+                {
+                    ["type"] = "object",
+                    ["properties"] = new JsonObject
+                    {
+                        ["command"] = new JsonObject
+                        {
+                            ["type"] = "string",
+                            ["description"] = "The full command line, e.g. git status or dotnet build. Prefer one simple command per call."
+                        },
+                        ["working_directory"] = new JsonObject
+                        {
+                            ["type"] = "string",
+                            ["description"] = "Optional folder to run in, relative to the working folder or absolute; must be inside the working folder."
+                        },
+                        ["timeout_seconds"] = new JsonObject
+                        {
+                            ["type"] = "integer",
+                            ["description"] = "Optional time limit in seconds (default 120, maximum 600). The command is killed when it is exceeded."
+                        }
+                    },
+                    ["required"] = new JsonArray("command")
+                }
+            }
         }
     };
 
